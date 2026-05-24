@@ -1,0 +1,13 @@
+# OS
+.DS_Store
+
+# .NET
+**/bin/
+**/obj/
+
+# Local data
+/data/source/
+/data/billboard/
+/data/sample/
+/data/jellyfin/
+/data/kaggle/

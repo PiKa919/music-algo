@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/MusicAlgo.Jellyfin.Adapter/MusicAlgo.Jellyfin.Adapter.csproj" />
+    <Project Path="src/MusicAlgo.Jellyfin.Plugin/MusicAlgo.Jellyfin.Plugin.csproj" />
+    <Project Path="src/MusicAlgo.Recs.Core/MusicAlgo.Recs.Core.csproj" />
+    <Project Path="src/MusicAlgo.Recs.Sample/MusicAlgo.Recs.Sample.csproj" />
+  </Folder>
+</Solution>
