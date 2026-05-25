@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AGENTS Guide for music-algo</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 1000px; margin: 32px auto; padding: 0 16px; line-height: 1.5; color: #1f2937; }
+    h1, h2 { color: #111827; }
+    code, pre { background: #f3f4f6; border-radius: 6px; }
+    code { padding: 2px 6px; }
+    pre { padding: 12px; overflow-x: auto; }
+    ul { margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <h1>AGENTS Guide for music-algo</h1>
+  <p>This document is for humans and coding agents working in this repository.</p>
+  <p>It explains:</p>
+  <ul>
+    <li>what this repo does</li>
+    <li>how to run it quickly</li>
+    <li>architecture and boundaries</li>
+    <li>what to change carefully</li>
+    <li>what not to change without a migration plan</li>
+    <li>quality checks before merging</li>
+  </ul>
+
+  <h2>1. Repo Purpose</h2>
+  <p><code>music-algo</code> is a Jellyfin-oriented recommendation engine scaffold.</p>
+  <p>Main goals:</p>
+  <ul>
+    <li>capture playback signals</li>
+    <li>build track and user representations</li>
+    <li>produce recommendation candidates</li>
+    <li>integrate with Jellyfin plugin workflows</li>
+  </ul>
+  <p>This repo is the recommendation intelligence layer, not a full media hosting platform.</p>
+
+  <h2>2. Quick Use (Local)</h2>
+  <p>Prerequisites:</p>
+  <ul>
+    <li>Docker + Compose plugin</li>
+    <li>Python 3</li>
+    <li>.NET 8 SDK</li>
+  </ul>
+  <p>Recommended bootstrap:</p>
+  <pre><code>tools/jellyfin_quickstart.sh /absolute/path/to/your/music</code></pre>
+  <p>Then open:</p>
+  <ul>
+    <li><code>http://localhost:8096</code></li>
+  </ul>
+  <p>Verify event capture:</p>
+  <pre><code>tail -n 20 data/jellyfin/config/plugins/MusicAlgo.Jellyfin.Plugin/play_events.jsonl</code></pre>
+  <p>Train baseline artifacts:</p>
+  <pre><code>python3 tools/train_custom_model.py</code></pre>
+
+  <h2>3. High-Level Architecture</h2>
+  <p>Code areas:</p>
+  <ul>
+    <li><code>src/MusicAlgo.Recs.Core</code>: model logic, ranking, similarity, matching</li>
+    <li><code>src/MusicAlgo.Jellyfin.Adapter</code>: adapter/facade between plugin and core</li>
+    <li><code>src/MusicAlgo.Jellyfin.Plugin</code>: plugin hosting, event capture, Jellyfin wiring</li>
+    <li><code>tests/MusicAlgo.Recs.Core.Tests</code>: regression unit tests</li>
+    <li><code>tools/</code>: scripts for setup, data generation, training, install</li>
+    <li><code>data/</code>: local data and generated artifacts</li>
+  </ul>
+  <p>Primary flow:</p>
+  <ol>
+    <li>Jellyfin playback events are captured in plugin storage.</li>
+    <li>Training script consumes real or sample events.</li>
+    <li>Synthetic expansion creates larger datasets when needed.</li>
+    <li>Artifacts are written to <code>data/training</code> (or env-configured output path).</li>
+    <li>Recommendation core consumes embeddings/events to rank candidates.</li>
+  </ol>
+
+  <h2>4. Data and Model Artifact Locations</h2>
+  <p>Default model/training output directory:</p>
+  <ul>
+    <li><code>data/training</code></li>
+  </ul>
+  <p>Expected artifacts:</p>
+  <ul>
+    <li><code>play_events_&lt;N&gt;.json</code></li>
+    <li><code>track_embeddings.json</code></li>
+    <li><code>user_embeddings.json</code></li>
+    <li><code>item_similarities.json</code></li>
+    <li><code>training_stats.json</code></li>
+  </ul>
+  <p>Runtime overrides for training script:</p>
+  <ul>
+    <li><code>TRAINING_TARGET_EVENTS</code></li>
+    <li><code>TRAINING_OUTPUT_DIR</code></li>
+  </ul>
+  <p>Docker media path override:</p>
+  <ul>
+    <li><code>JELLYFIN_AUDIO_PATH</code></li>
+  </ul>
+
+  <h2>5. Safe-Change Rules</h2>
+  <p>Safe to change with tests:</p>
+  <ul>
+    <li>scoring weights and thresholds in recommendation logic</li>
+    <li>synthetic data generation distributions</li>
+    <li>matching heuristics and normalization logic</li>
+    <li>plugin service wiring additions</li>
+    <li>docs and onboarding scripts</li>
+  </ul>
+  <p>Change carefully (must include tests + validation):</p>
+  <ul>
+    <li>interfaces in <code>MusicAlgo.Recs.Core</code> (<code>IEmbeddingStore</code>, <code>IPlayEventStore</code>, <code>ITrackLibrary</code>)</li>
+    <li>serialization formats for event/model JSON outputs</li>
+    <li>plugin event handling and path resolution</li>
+    <li>recommendation mode semantics (<code>NextTrack</code>, <code>Discovery</code>, <code>LatestPlaylist</code>, <code>RandomAlbum</code>)</li>
+  </ul>
+  <p>Do not change casually:</p>
+  <ul>
+    <li>target framework (<code>net8.0</code>) without full solution migration plan</li>
+    <li>output file contracts consumed by scripts/tests without backward compatibility handling</li>
+    <li>default plugin data paths without updating docs/scripts/tests</li>
+  </ul>
+
+  <h2>6. Known Limitations</h2>
+  <ul>
+    <li>baseline training is heuristic/synthetic expansion, not deep model training</li>
+    <li>ANN implementation is brute-force and may not scale to very large catalogs</li>
+    <li>plugin integration is still evolving toward deeper Jellyfin UX hooks</li>
+    <li>generated artifacts can be large and may not belong in production commits</li>
+  </ul>
+
+  <h2>7. Required Validation Before Merge</h2>
+  <p>Run these from repo root:</p>
+  <pre><code>tools/dotnet8.sh build MusicAlgo.sln
+tools/dotnet8.sh test tests/MusicAlgo.Recs.Core.Tests/MusicAlgo.Recs.Core.Tests.csproj</code></pre>
+  <p>If plugin/service changes were made:</p>
+  <pre><code>tools/jellyfin_plugin_install.sh
+docker compose restart jellyfin</code></pre>
+  <p>If training logic changed:</p>
+  <pre><code>python3 tools/train_custom_model.py</code></pre>
+
+  <h2>8. Change Workflow for Contributors and Agents</h2>
+  <ol>
+    <li>Read this file and <code>README.md</code> first.</li>
+    <li>Keep edits small and scoped to one concern.</li>
+    <li>Add or update tests for behavior changes.</li>
+    <li>Verify build + tests locally.</li>
+    <li>Update docs if any command/path/contract changes.</li>
+    <li>Commit in logical chunks (<code>feat</code>, <code>fix</code>, <code>test</code>, <code>docs</code>, <code>refactor</code>).</li>
+  </ol>
+
+  <h2>9. Definition of Done</h2>
+  <p>A change is done only when:</p>
+  <ul>
+    <li>code compiles</li>
+    <li>relevant tests pass</li>
+    <li>no broken quickstart paths</li>
+    <li>docs reflect behavior</li>
+    <li>output contracts are preserved or intentionally migrated</li>
+  </ul>
+
+  <h2>10. Notes for Agent Authors</h2>
+  <ul>
+    <li>prefer deterministic seeds in synthetic data/evaluation tests</li>
+    <li>isolate temp output in tests to avoid polluting <code>data/training</code></li>
+    <li>do not assume absolute machine-specific paths</li>
+    <li>avoid destructive git operations and do not revert unrelated local changes</li>
+  </ul>
+</body>
+</html>
