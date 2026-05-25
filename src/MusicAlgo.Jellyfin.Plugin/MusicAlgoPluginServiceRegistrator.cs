@@ -19,12 +19,12 @@ public sealed class MusicAlgoPluginServiceRegistrator : IPluginServiceRegistrato
 
         // 2. PlayEvent Storage and Library Metadata
         services.AddSingleton<ITrackLibrary, JellyfinTrackLibrary>();
-        services.AddSingleton<IPlayEventStore, JellyfinPlayEventStore>();
+        services.AddSingleton<IPlayEventStore, StreamingPlayEventStore>(); // Incremental caching store
 
         // 3. System Utilities
         services.AddSingleton<IClock, SystemClock>();
 
-        // 4. Dynamic Embedding Store (config-driven path resolution)
+        // 4. Dynamic Embedding Store (config-driven path resolution with Cold-Start wrapper)
         services.AddSingleton<IEmbeddingStore>(sp =>
         {
             var config = MusicAlgoPlugin.Instance?.Configuration;
@@ -52,25 +52,31 @@ public sealed class MusicAlgoPluginServiceRegistrator : IPluginServiceRegistrato
                 }
             }
 
+            IEmbeddingStore baseStore;
             try
             {
                 if (File.Exists(path))
                 {
-                    return JsonEmbeddingStore.Load(path);
+                    baseStore = JsonEmbeddingStore.Load(path);
+                }
+                else
+                {
+                    baseStore = new InMemoryEmbeddingStore(new Dictionary<string, float[]>());
                 }
             }
             catch (Exception ex)
             {
-                // Prevent startup crash in Jellyfin if embedding file is not loaded yet
                 var logger = sp.GetService<ILogger<MusicAlgoPluginServiceRegistrator>>();
                 logger?.LogError(ex, "Failed to load track embeddings from: {Path}", path);
+                baseStore = new InMemoryEmbeddingStore(new Dictionary<string, float[]>());
             }
 
-            return new InMemoryEmbeddingStore(new Dictionary<string, float[]>());
+            var library = sp.GetRequiredService<ITrackLibrary>();
+            return new ColdStartEmbeddingStore(baseStore, library);
         });
 
-        // 5. Vector Search Index
-        services.AddSingleton<IAnnIndex, BruteForceAnnIndex>();
+        // 5. Vector Search Index (Vantage-Point Tree O(log N) metric index)
+        services.AddSingleton<IAnnIndex, VpTreeAnnIndex>();
 
         // 6. Recommendation Layers
         services.AddSingleton<ContentBasedRecommender>();
@@ -84,5 +90,9 @@ public sealed class MusicAlgoPluginServiceRegistrator : IPluginServiceRegistrato
 
         // 8. Adapter Facade (for external Jellyfin APIs/Controllers)
         services.AddSingleton<JellyfinRecommendationFacade>();
+
+        // 9. Playlist Writers & Automatic Refreshers
+        services.AddSingleton<IJellyfinPlaylistWriter, JellyfinPlaylistWriter>();
+        services.AddSingleton<RecommendationPlaylistService>();
     }
 }
