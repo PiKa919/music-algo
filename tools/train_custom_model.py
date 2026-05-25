@@ -228,8 +228,7 @@ def build_dataset(
         user_ids.update(f"user-sim-{i:03d}" for i in range(current + 1, MIN_USERS + 1))
 
     track_ids = {event.track_id for event in events}
-    if not track_ids:
-        track_ids = set(track_catalog.keys())
+    track_ids.update(track_catalog.keys())
 
     if not track_ids:
         raise SystemExit("No tracks available to generate data.")
