@@ -16,16 +16,19 @@ public sealed class PlaybackEventService : IHostedService, IDisposable
 {
     private readonly ILogger<PlaybackEventService> _logger;
     private readonly ISessionManager _sessionManager;
+    private readonly IServiceProvider _serviceProvider;
     private readonly JsonSerializerOptions _jsonOptions = new(JsonSerializerDefaults.Web);
     private readonly object _writeLock = new();
     private string? _eventPath;
 
     public PlaybackEventService(
         ILogger<PlaybackEventService> logger,
-        ISessionManager sessionManager)
+        ISessionManager sessionManager,
+        IServiceProvider serviceProvider)
     {
         _logger = logger;
         _sessionManager = sessionManager;
+        _serviceProvider = serviceProvider;
     }
 
     public Task StartAsync(CancellationToken cancellationToken)
@@ -105,6 +108,13 @@ public sealed class PlaybackEventService : IHostedService, IDisposable
             playEvent.UserId,
             playEvent.TrackId,
             playEvent.Completed);
+
+        // Dynamic dynamic playlist updates upon play completions or skips
+        if (playEvent.Completed || playEvent.Skipped || playEvent.PlayedSeconds > 10)
+        {
+            var playlistService = (RecommendationPlaylistService)_serviceProvider.GetService(typeof(RecommendationPlaylistService));
+            playlistService?.RefreshPlaylists(playEvent.UserId);
+        }
     }
 
     private static bool IsAudio(PlaybackProgressEventArgs e)
