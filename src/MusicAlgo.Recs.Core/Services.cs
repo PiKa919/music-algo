@@ -292,6 +292,16 @@ public sealed class RecommendationEngine
         };
     }
 
+    private IReadOnlyList<TrackScore> GetColdStartTracks(int count, HashSet<string> exclude)
+    {
+        return _library.GetAllTracks()
+            .Where(t => !exclude.Contains(t.TrackId))
+            .OrderByDescending(t => t.ReleaseDateUtc ?? DateTimeOffset.MinValue) // Latest first
+            .Take(count)
+            .Select(t => new TrackScore(t.TrackId, 0.5d, "cold_start"))
+            .ToList();
+    }
+
     private RecommendationResult RecommendNextTrack(RecommendationRequest request)
     {
         var recentEvents = _playEvents.GetRecentEvents(request.UserId, _collabWindow);
@@ -305,6 +315,11 @@ public sealed class RecommendationEngine
         var collabScores = _collab.Recommend(recentEvents, exclude, request.CandidateCount);
 
         var merged = MergeScores(contentScores, collabScores, 0.7d, 0.3d);
+        if (merged.Count == 0)
+        {
+            merged = GetColdStartTracks(request.ResultCount, exclude);
+        }
+
         return new RecommendationResult(merged.Take(request.ResultCount).ToList());
     }
 
@@ -320,16 +335,26 @@ public sealed class RecommendationEngine
         var userEmbedding = _embeddingUpdater.BuildFromEvents(recentEvents, _embeddingStore, 0.2d);
         if (userEmbedding.Length == 0)
         {
-            return new RecommendationResult(Array.Empty<TrackScore>());
+            return new RecommendationResult(GetColdStartTracks(request.ResultCount, exclude));
         }
 
         var contentScores = _content.RecommendFromEmbedding(userEmbedding, request.CandidateCount, exclude);
+        if (contentScores.Count == 0)
+        {
+            contentScores = GetColdStartTracks(request.ResultCount, exclude);
+        }
+
         return new RecommendationResult(contentScores.Take(request.ResultCount).ToList());
     }
 
     private RecommendationResult RecommendLatest(RecommendationRequest request)
     {
         var recentEvents = _playEvents.GetRecentEvents(request.UserId, _latestWindow);
+        if (recentEvents.Count == 0)
+        {
+            return new RecommendationResult(GetColdStartTracks(request.ResultCount, new HashSet<string>()));
+        }
+
         var scores = new Dictionary<string, double>(StringComparer.Ordinal);
         var lastPlayed = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
 
@@ -347,8 +372,61 @@ public sealed class RecommendationEngine
             .Select(pair => new TrackScore(pair.Key, pair.Value, "latest"))
             .ToList();
 
-        var boosted = _recency.ApplyBoost(trackScores, lastPlayed, _recencyHalfLife);
-        return new RecommendationResult(boosted.Take(request.ResultCount).ToList());
+        var boostedFavorites = _recency.ApplyBoost(trackScores, lastPlayed, _recencyHalfLife);
+
+        // Target: Blending 70% favorites and 30% discoveries
+        var discoveryCount = (int)Math.Max(1, Math.Round(request.ResultCount * 0.3d));
+        var favoritesCount = Math.Max(1, request.ResultCount - discoveryCount);
+
+        var finalFavorites = boostedFavorites.Take(favoritesCount).ToList();
+        var playedTrackIds = new HashSet<string>(boostedFavorites.Select(f => f.TrackId));
+
+        // Retrieve similar sound, tone, genre discoveries from the top 3 favorites
+        var discoveries = new List<TrackScore>();
+        var topFavorites = finalFavorites.Take(3).ToList();
+        
+        foreach (var fav in topFavorites)
+        {
+            var similar = _content.RecommendFromSeed(fav.TrackId, discoveryCount, playedTrackIds);
+            foreach (var simTrack in similar)
+            {
+                var scaledScore = simTrack.Score * 0.7d; // scale so they blend gracefully
+                discoveries.Add(simTrack with { Score = scaledScore, Reason = "latest_discovery" });
+            }
+        }
+
+        var uniqueDiscoveries = discoveries
+            .GroupBy(d => d.TrackId)
+            .Select(g => g.First())
+            .OrderByDescending(d => d.Score)
+            .Take(discoveryCount)
+            .ToList();
+
+        // Interleave flow: 2 favorites followed by 1 matching discovery
+        var blendedList = new List<TrackScore>(request.ResultCount);
+        var favIndex = 0;
+        var discIndex = 0;
+
+        while (blendedList.Count < request.ResultCount && (favIndex < finalFavorites.Count || discIndex < uniqueDiscoveries.Count))
+        {
+            for (var i = 0; i < 2 && favIndex < finalFavorites.Count; i++)
+            {
+                blendedList.Add(finalFavorites[favIndex++]);
+            }
+
+            if (discIndex < uniqueDiscoveries.Count)
+            {
+                blendedList.Add(uniqueDiscoveries[discIndex++]);
+            }
+        }
+
+        // Fill up to result count with remaining favorites if any
+        while (blendedList.Count < request.ResultCount && favIndex < boostedFavorites.Count)
+        {
+            blendedList.Add(boostedFavorites[favIndex++]);
+        }
+
+        return new RecommendationResult(blendedList.Take(request.ResultCount).ToList());
     }
 
     private RecommendationResult RecommendRandomAlbum(RecommendationRequest request)
@@ -372,12 +450,28 @@ public sealed class RecommendationEngine
             albumWeights[track.AlbumId] = current + weight;
         }
 
+        string selectedAlbum;
         if (albumWeights.Count == 0)
         {
-            return new RecommendationResult(Array.Empty<TrackScore>());
+            // Pick a random album from the catalog
+            var allAlbums = _library.GetAllTracks()
+                .Where(t => !string.IsNullOrWhiteSpace(t.AlbumId))
+                .Select(t => t.AlbumId)
+                .Distinct()
+                .ToList();
+
+            if (allAlbums.Count == 0)
+            {
+                return new RecommendationResult(Array.Empty<TrackScore>());
+            }
+
+            selectedAlbum = allAlbums[new Random().Next(allAlbums.Count)];
+        }
+        else
+        {
+            selectedAlbum = PickWeightedRandom(albumWeights);
         }
 
-        var selectedAlbum = PickWeightedRandom(albumWeights);
         var tracks = _library
             .GetAllTracks()
             .Where(track => track.AlbumId == selectedAlbum)
@@ -603,3 +697,90 @@ public sealed class BillboardMatcher
         return matches;
     }
 }
+
+public sealed class ColdStartEmbeddingStore : IEmbeddingStore
+{
+    private readonly IEmbeddingStore _baseStore;
+    private readonly ITrackLibrary _library;
+    private readonly Dictionary<string, float[]> _fallbackCache = new(StringComparer.Ordinal);
+    private readonly object _lock = new();
+
+    public ColdStartEmbeddingStore(IEmbeddingStore baseStore, ITrackLibrary library)
+    {
+        _baseStore = baseStore;
+        _library = library;
+    }
+
+    public IEnumerable<string> GetAllTrackIds()
+    {
+        return _baseStore.GetAllTrackIds().Union(_library.GetAllTracks().Select(t => t.TrackId));
+    }
+
+    public bool TryGetTrackEmbedding(string trackId, out float[] embedding)
+    {
+        if (_baseStore.TryGetTrackEmbedding(trackId, out embedding!))
+        {
+            return true;
+        }
+
+        lock (_lock)
+        {
+            if (_fallbackCache.TryGetValue(trackId, out embedding!))
+            {
+                return true;
+            }
+
+            if (!_library.TryGetTrack(trackId, out var track))
+            {
+                embedding = Array.Empty<float>();
+                return false;
+            }
+
+            var artistTracks = _library.GetAllTracks()
+                .Where(t => t.TrackId != trackId && string.Equals(t.Artist, track.Artist, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            var embeddings = new List<float[]>();
+            foreach (var t in artistTracks)
+            {
+                if (_baseStore.TryGetTrackEmbedding(t.TrackId, out var emb))
+                {
+                    embeddings.Add(emb);
+                }
+            }
+
+            if (embeddings.Count == 0)
+            {
+                var genreTracks = _library.GetAllTracks()
+                    .Where(t => t.TrackId != trackId && t.Genres.Intersect(track.Genres, StringComparer.OrdinalIgnoreCase).Any())
+                    .Take(20)
+                    .ToList();
+
+                foreach (var t in genreTracks)
+                {
+                    if (_baseStore.TryGetTrackEmbedding(t.TrackId, out var emb))
+                    {
+                        embeddings.Add(emb);
+                    }
+                }
+            }
+
+            if (embeddings.Count > 0)
+            {
+                var dim = embeddings[0].Length;
+                var avg = new float[dim];
+                for (var i = 0; i < dim; i++)
+                {
+                    avg[i] = embeddings.Sum(e => e[i]) / embeddings.Count;
+                }
+                _fallbackCache[trackId] = avg;
+                embedding = avg;
+                return true;
+            }
+
+            embedding = Array.Empty<float>();
+            return false;
+        }
+    }
+}
+
