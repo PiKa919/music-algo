@@ -8,5 +8,5 @@ services:
       - ./data/jellyfin/config:/config
       - ./data/jellyfin/cache:/cache
       - ./data/jellyfin/media:/media
-      - /Users/pika/.gemini/antigravity/scratch/billboard_downloader/data/audio:/media/billboard_audio:ro
+      - ${JELLYFIN_AUDIO_PATH:-./data/jellyfin/media}:/media/billboard_audio:ro
     restart: unless-stopped

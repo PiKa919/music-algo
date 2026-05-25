@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import random
 from collections import defaultdict
 from dataclasses import dataclass
@@ -19,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
-TARGET_EVENTS = 50_000
+TARGET_EVENTS = int(os.getenv("TRAINING_TARGET_EVENTS", "50000"))
 MIN_USERS = 25
 MAX_TRACKS_PER_USER = 50
 TOP_K_SIMILAR = 20
@@ -33,8 +34,8 @@ SAMPLE_EVENTS_PATH = Path("data/sample/play_events.json")
 SAMPLE_TRACKS_PATH = Path("data/sample/tracks.json")
 SAMPLE_EMBEDDINGS_PATH = Path("data/sample/embeddings.json")
 
-OUTPUT_DIR = Path("data/training")
-OUTPUT_EVENTS = OUTPUT_DIR / "play_events_50000.json"
+OUTPUT_DIR = Path(os.getenv("TRAINING_OUTPUT_DIR", "data/training"))
+OUTPUT_EVENTS = OUTPUT_DIR / f"play_events_{TARGET_EVENTS}.json"
 OUTPUT_USER_EMB = OUTPUT_DIR / "user_embeddings.json"
 OUTPUT_TRACK_EMB = OUTPUT_DIR / "track_embeddings.json"
 OUTPUT_ITEM_SIM = OUTPUT_DIR / "item_similarities.json"
