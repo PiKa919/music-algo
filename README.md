@@ -96,7 +96,76 @@ docker compose restart jellyfin
 
 # Run sample recommendation app
 tools/dotnet8.sh run --project src/MusicAlgo.Recs.Sample
+
+# Run Python unit tests for training/evaluation scripts
+python3 -m pytest
+
+# Generate evaluation report (precision/recall HTML + JSON)
+python3 tools/evaluate_model.py
 ```
+
+## CI and Quality Gates
+
+GitHub Actions workflows included:
+- `CI` (`.github/workflows/ci.yml`): build, tests, format/lint checks, and plugin package artifact.
+- `E2E Smoke` (`.github/workflows/e2e.yml`): manual docker-compose smoke flow validating Jellyfin/plugin/event file path.
+- `Release Plugin Package` (`.github/workflows/release.yml`): builds and publishes `.nupkg` on tag pushes (`v*`).
+
+Static checks included:
+- .NET analyzers enabled via `Directory.Build.props`
+- `.NET format` verification in CI
+- Python lint with `ruff`
+
+## Reproducible Training
+
+Training uses a pinned RNG seed and deterministic per-track embedding seed derivation.
+
+Environment variables:
+- `TRAINING_TARGET_EVENTS` (default `50000`)
+- `TRAINING_OUTPUT_DIR` (default `data/training`)
+
+Containerized run (optional):
+
+```bash
+docker build -f tools/Dockerfile.training -t music-algo-trainer .
+docker run --rm -v "$(pwd)/data:/app/data" music-algo-trainer
+```
+
+Python tooling files:
+- `requirements.txt`
+- `requirements-dev.txt`
+- `pyproject.toml`
+
+## Metrics and Reports
+
+Run offline retrieval evaluation:
+
+```bash
+python3 tools/evaluate_model.py
+```
+
+Generated report artifacts:
+- `docs/metrics/latest_metrics.json`
+- `docs/metrics/latest_metrics.html`
+
+## Developer UX
+
+Use `Makefile` shortcuts:
+
+```bash
+make build
+make test
+make train
+make eval
+make dev
+make lint
+make pack
+```
+
+## Artifacts and Storage
+
+Generated training artifacts go to `data/training/` and are now ignored by git.
+Use `data/README.md` + this README to keep paths consistent across local/dev/CI usage.
 
 ## Architecture Notes
 

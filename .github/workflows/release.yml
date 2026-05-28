@@ -1,0 +1,40 @@
+name: Release Plugin Package
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Ensure scripts executable
+        run: chmod +x tools/*.sh
+
+      - name: Restore
+        run: tools/dotnet8.sh restore MusicAlgo.sln
+
+      - name: Build
+        run: tools/dotnet8.sh build MusicAlgo.sln --configuration Release --no-restore
+
+      - name: Pack Jellyfin plugin
+        run: tools/dotnet8.sh pack src/MusicAlgo.Jellyfin.Plugin/MusicAlgo.Jellyfin.Plugin.csproj --configuration Release --no-build -o artifacts
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*.nupkg

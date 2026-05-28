@@ -11,3 +11,16 @@
 /data/sample/
 /data/jellyfin/
 /data/kaggle/
+/data/training/
+
+# Generated evaluation reports
+/docs/metrics/latest_metrics.json
+/docs/metrics/latest_metrics.html
+
+# Local tooling artifacts
+/artifacts/
+/.venv/
+
+# Python caches
+**/__pycache__/
+*.pyc

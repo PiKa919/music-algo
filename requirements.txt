@@ -1,0 +1,2 @@
+# Runtime dependencies for training/evaluation scripts.
+# Current scripts use Python standard library only.

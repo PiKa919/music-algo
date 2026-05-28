@@ -11,6 +11,7 @@ Build a 50k-event training dataset and a baseline recommendation model.
 from __future__ import annotations
 
 import json
+import hashlib
 import math
 import os
 import random
@@ -325,7 +326,8 @@ def load_or_build_track_embeddings(
 
 
 def build_random_embedding(track_id: str, dim: int) -> List[float]:
-    seed = abs(hash(track_id)) % (2**32)
+    digest = hashlib.sha256(track_id.encode("utf-8")).digest()
+    seed = int.from_bytes(digest[:4], byteorder="big", signed=False)
     rng = random.Random(seed)
     return [rng.uniform(-0.2, 0.2) for _ in range(dim)]
 
@@ -418,6 +420,8 @@ def write_outputs(
         "eventCount": len(events_payload),
         "userCount": len({event.user_id for event in events}),
         "trackCount": len({event.track_id for event in events}),
+        "targetEventCount": TARGET_EVENTS,
+        "rngSeed": RNG_SEED,
         "generatedAtUtc": datetime.now(timezone.utc).isoformat(),
     }
     OUTPUT_STATS.write_text(json.dumps(stats, indent=2), encoding="utf-8")
