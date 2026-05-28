@@ -112,7 +112,8 @@ public sealed class PlaybackEventService : IHostedService, IDisposable
         // Dynamic dynamic playlist updates upon play completions or skips
         if (playEvent.Completed || playEvent.Skipped || playEvent.PlayedSeconds > 10)
         {
-            var playlistService = (RecommendationPlaylistService)_serviceProvider.GetService(typeof(RecommendationPlaylistService));
+            var playlistService = _serviceProvider.GetService(typeof(RecommendationPlaylistService))
+                as RecommendationPlaylistService;
             playlistService?.RefreshPlaylists(playEvent.UserId);
         }
     }
